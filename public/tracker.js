@@ -3,15 +3,17 @@
 import { FilesetResolver, HandLandmarker, PoseLandmarker } from './mediapipe/vision_bundle.mjs';
 
 const VISIBLE = 0.5;
-// Pose landmark ids per arm: [wrist, index knuckle]
-const ARMS = [[15, 19], [16, 20]];
+// Pose landmark ids per arm: [wrist, index knuckle, elbow]
+const ARMS = [[15, 19, 13], [16, 20, 14]];
 export const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24]];
 // Hand landmark ids: 0 is the wrist, then four joints per finger, thumb first.
 export const FINGERTIPS = [4, 8, 12, 16, 20];
 export const HAND_BONES = HandLandmarker.HAND_CONNECTIONS.map(c => [c.start, c.end]);
 const PALM = 9; // base of the middle finger
 const SAME_HAND = 0.15;
+const GUESS_MS = 3000;         // how long an arm with its elbow out of the picture stands in for a hand seen on it
 const REMEMBER_MS = 250;
+const OFFSET_MS = [300, 1500];  // how long an arm's palm offset is trusted: fully, then fading to nothing
 // Look for more than one player needs, so false finds in the room can't crowd out the real ones.
 const MAX_HANDS = 4, MAX_BODIES = 2;
 const BODY = [11, 12, 13, 14, 15, 16, 23, 24]; // shoulders, elbows, wrists, hips
@@ -71,6 +73,27 @@ export async function createTracker(video) {
     return hands;
   }
 
+  // An arm alone gives a point nearer the wrist than the real palm. Remember the difference while
+  // the hand is seen, so the palm doesn't jump each time the fingers blur in or out of sight.
+  const armPalm = (points, [wrist, knuckle]) =>
+    ({ x: (points[wrist].x + points[knuckle].x) / 2, y: (points[wrist].y + points[knuckle].y) / 2 });
+  const offsets = ARMS.map(() => ({ x: 0, y: 0, time: -Infinity }));
+  function learnOffset(points, joints, now) {
+    const near = ARMS.map(([wrist]) => points?.[wrist].visible ? distance(points[wrist], joints[0]) : Infinity);
+    const i = near[0] <= near[1] ? 0 : 1, last = offsets[i];
+    if (near[i] >= SAME_HAND) return;
+    const guess = armPalm(points, ARMS[i]), ease = now - last.time < OFFSET_MS[1] ? 0.3 : 1;
+    offsets[i] = {
+      x: last.x + (joints[PALM].x - guess.x - last.x) * ease,
+      y: last.y + (joints[PALM].y - guess.y - last.y) * ease, time: now,
+    };
+  }
+  function guessPalm(points, i, now) {
+    const guess = armPalm(points, ARMS[i]), { x, y, time } = offsets[i], [trusted, gone] = OFFSET_MS;
+    const trust = Math.max(0, Math.min(1, (gone - (now - time)) / (gone - trusted)));
+    return { x: guess.x + x * trust, y: guess.y + y * trust };
+  }
+
   // ---- background calibration ----
   // Things in the empty room that get mistaken for hands or bodies: { hands: [], bodies: [] }.
   let background = { hands: [], bodies: [] }, recording = null;
@@ -100,7 +123,14 @@ export async function createTracker(video) {
     if (known.shapes.length < 12 && !isObject(item, known)) known.shapes.push(item.points);
   }
 
-  let lastTime = -1;
+  // The browser can offer the same camera picture several times; reading it again only adds noise.
+  let lastTime = -1, pictures = 0, lastPicture = -1;
+  if (video.requestVideoFrameCallback) {
+    const count = () => { pictures++; video.requestVideoFrameCallback(count); };
+    video.requestVideoFrameCallback(count);
+  }
+  const inPicture = p => p.x > 0 && p.x < 1 && p.y > 0 && p.y < 1;
+
   return {
     startCalibration() { recording = { hands: [], bodies: [] }; },
     cancelCalibration() { recording = null; },
@@ -116,9 +146,11 @@ export async function createTracker(video) {
       return [...background.hands, ...background.bodies].map(b => ({ x: b.x / aspect, y: b.y, r: b.size / 2 }));
     },
     // Returns null when there is no new camera frame, else { points, hands }.
-    // hands.a / hands.b = { palm, joints }; joints is null when only the arm was seen.
+    // hands.a / hands.b = { palm, joints }; joints is null when only the arm was seen,
+    // and guess is then true if even the arm was mostly out of the picture.
     poll(now) {
-      if (video.readyState < 2 || video.currentTime === lastTime) return null;
+      if (video.readyState < 2 || video.currentTime === lastTime || (pictures && pictures === lastPicture)) return null;
+      lastPicture = pictures;
       lastTime = video.currentTime;
       const bodies = poser.detectForVideo(video, now).landmarks.map(pose =>
         pose.map(p => ({ ...mirror(p), visible: p.visibility > VISIBLE })));
@@ -142,20 +174,25 @@ export async function createTracker(video) {
         if (seen.some(h => sameHand(shape, h.shape))) continue;   // the same hand found twice
         const match = background.hands.filter(b => sameHand(shape, b));
         if (match.some(b => isObject(shape, b)) || (match.length && !attached)) continue;
+        learnOffset(points, joints, now);
         seen.push({ palm: joints[PALM], joints, attached, shape });
       }
       // If there are more than two, keep those on an arm or continuing from the last frame.
       const doubt = h => (h.attached ? 0 : 0.3) + Math.min(...['a', 'b'].map(slot => gap(h, slot, now)));
       seen.sort((a, b) => doubt(a) - doubt(b));
       // Fast swipes blur fingers away; the arm is usually still tracked, so use that.
-      for (const [wrist, knuckle] of ARMS) {
-        if (!points?.[wrist].visible) continue;
-        const w = points[wrist], k = points[knuckle];
+      const loose = seen.some(h => !h.attached);   // a hand seen away from both arms: probably one of theirs
+      for (const [i, [wrist, , elbow]] of ARMS.entries()) {
+        if (!points?.[wrist].visible || !inPicture(points[wrist])) continue;
+        // With its elbow out of the picture too, the arm is mostly made up. Only use it to follow
+        // a hand that was there a moment ago, and not if that hand may be in sight elsewhere.
+        if (!inPicture(points[elbow]) && (loose || now - offsets[i].time > GUESS_MS)) continue;
+        const w = points[wrist];
         // An arm with no visible hand, ending at a background object, is usually imagined.
         const end = outline([w]);
         if (background.hands.some(b => distance(end, b) < b.size * 0.7)) continue;
         if (seen.some(h => distance(h.joints?.[0] ?? h.palm, w) < SAME_HAND)) continue;
-        seen.push({ palm: { x: (w.x + k.x) / 2, y: (w.y + k.y) / 2 }, joints: null });
+        seen.push({ palm: guessPalm(points, i, now), joints: null, guess: !inPicture(points[elbow]) });
       }
       const hands = assign(seen.slice(0, 2), now);
       return { points, hands };

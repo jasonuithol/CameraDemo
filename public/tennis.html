@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- connect-src 'self' matters: MediaPipe otherwise sends usage metrics to Google. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; media-src 'self' blob:; img-src 'self' data: blob:; worker-src 'self' blob:">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Air Tennis</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <video id="video" playsinline muted hidden></video>
+  <canvas id="canvas"></canvas>
+  <div id="hud" hidden>
+    <div id="scores"><span><span id="score-name">Rally</span> <b id="score">0</b></span> <span><span id="best-name">Best</span> <b id="best">0</b></span> <span id="third" hidden>Right <b id="third-score">0</b></span></div>
+  </div>
+  <main id="intro">
+    <h1>Air Tennis</h1>
+    <p>Your hand is the paddle. Practise against a wall, or play one or two computer players.<br>
+       Swing as you hit to steer the ball and speed it up.</p>
+    <button id="camera">Play with webcam</button>
+    <button id="mouse" class="quiet">Use mouse instead</button>
+    <p id="status" role="status">Stand back until your head and both hands are in view.
+       Video never leaves this computer.</p>
+    <p><a href="./">Play Orb Slash</a></p>
+  </main>
+  <script type="module" src="tennis.js"></script>
+</body>
+</html>

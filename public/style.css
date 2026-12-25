@@ -11,7 +11,8 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
 #lives { font-size: 34px; letter-spacing: 6px; color: #ff6b81; }
 #intro { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center;
   text-align: center; gap: 14px; padding: 24px; pointer-events: none; }
-#intro button { pointer-events: auto; }
+#intro button, #intro a { pointer-events: auto; }
+a { color: #5eead4; }
 h1 { font-size: clamp(48px, 10vw, 110px); line-height: 1; margin: 0; color: #5eead4; }
 p { margin: 0; max-width: 34em; }
 #status { color: #a5b0d0; font-size: 16px; }
