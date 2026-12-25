@@ -1,6 +1,6 @@
 // Webcam body + finger tracking. Turns MediaPipe landmarks into normalised, mirrored
 // points (0..1 of the video frame, x flipped so moving right goes right on screen).
-import { FilesetResolver, HandLandmarker, PoseLandmarker } from '/mediapipe/vision_bundle.mjs';
+import { FilesetResolver, HandLandmarker, PoseLandmarker } from './mediapipe/vision_bundle.mjs';
 
 const VISIBLE = 0.5;
 // Pose landmark ids per arm: [wrist, index knuckle]
@@ -18,12 +18,14 @@ const BODY = [11, 12, 13, 14, 15, 16, 23, 24]; // shoulders, elbows, wrists, hip
 const MIN_SIGHTINGS = 3;
 const STORE = 'orb-slash-background';
 
+// The site may live in a subfolder, as on GitHub Pages.
+const asset = path => new URL(path, import.meta.url).href;
 const mirror = p => ({ x: 1 - p.x, y: p.y });
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 async function createLandmarker(Type, files, model, options) {
   const create = delegate => Type.createFromOptions(files, {
-    baseOptions: { modelAssetPath: `/models/${model}`, delegate },
+    baseOptions: { modelAssetPath: asset(`models/${model}`), delegate },
     runningMode: 'VIDEO',
     ...options,
   });
@@ -43,7 +45,7 @@ export async function createTracker(video) {
   try {
     video.srcObject = stream;
     await video.play();
-    const files = await FilesetResolver.forVisionTasks('/mediapipe/wasm');
+    const files = await FilesetResolver.forVisionTasks(asset('mediapipe/wasm'));
     poser = await createLandmarker(PoseLandmarker, files, 'pose_landmarker_lite.task', { numPoses: MAX_BODIES });
     hander = await createLandmarker(HandLandmarker, files, 'hand_landmarker.task', { numHands: MAX_HANDS });
   } catch (err) {

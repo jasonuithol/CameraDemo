@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <!-- connect-src 'self' matters: MediaPipe otherwise sends usage metrics to Google. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; media-src 'self' blob:; img-src 'self' data: blob:; worker-src 'self' blob:">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Orb Slash</title>
   <link rel="icon" href="data:,">
