@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Orb Slash</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <video id="video" playsinline muted hidden></video>
+  <canvas id="canvas"></canvas>
+  <div id="hud" hidden>
+    <div id="scores"><span>Score <b id="score">0</b></span> <span>Best <b id="best">0</b></span></div>
+    <div id="lives" aria-label="Lives"></div>
+  </div>
+  <main id="intro">
+    <h1>Orb Slash</h1>
+    <p>Swipe your hands through the orbs. Leave the red spiked mines alone.<br>
+       Three mistakes and it's over. Every 50 points, catch the heart for an extra life.</p>
+    <button id="camera">Play with webcam</button>
+    <button id="mouse" class="quiet">Use mouse instead</button>
+    <p id="status" role="status">Stand back until your head and both hands are in view.
+       Video never leaves this computer.</p>
+  </main>
+  <script type="module" src="game.js"></script>
+</body>
+</html>

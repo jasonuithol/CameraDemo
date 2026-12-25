@@ -1,0 +1,24 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1020; color: #eef2ff;
+  font: 18px/1.5 system-ui, sans-serif; }
+[hidden] { display: none !important; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+#hud { position: fixed; inset: 0 0 auto; display: grid; grid-template-columns: 1fr auto 1fr;
+  align-items: center; padding: 16px 28px; font-size: 26px; pointer-events: none;
+  text-shadow: 0 2px 8px #000; }
+#hud b { font-size: 38px; font-variant-numeric: tabular-nums; }
+#scores { display: flex; flex-wrap: wrap; column-gap: 28px; }
+#lives { font-size: 34px; letter-spacing: 6px; color: #ff6b81; }
+#intro { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center;
+  text-align: center; gap: 14px; padding: 24px; pointer-events: none; }
+#intro button { pointer-events: auto; }
+h1 { font-size: clamp(48px, 10vw, 110px); line-height: 1; margin: 0; color: #5eead4; }
+p { margin: 0; max-width: 34em; }
+#status { color: #a5b0d0; font-size: 16px; }
+#status.error { color: #ff9aa9; }
+button { font: inherit; font-weight: 700; font-size: 22px; padding: 14px 32px; border: 0;
+  border-radius: 12px; background: #5eead4; color: #06251f; cursor: pointer; }
+button.quiet { background: none; color: #c7d0ee; font-size: 17px; font-weight: 500;
+  text-decoration: underline; padding: 6px 12px; }
+button:disabled { opacity: .5; cursor: wait; }
+button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
