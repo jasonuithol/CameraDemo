@@ -26,7 +26,8 @@ Recalibrate after moving the camera.
   MediaPipe otherwise sends usage metrics to Google.
 - `public/tennis.*`: Air Tennis, a second game: your hand is the paddle, against a wall or the
   computer. `tennis-physics.js` is the ball, `tennis-match.js` the two-player match (made to be
-  networked: see the notes at its top) `tennis-trio.js` the three-player one on a hexagon,
+  networked: see the notes at its top) `tennis-trio.js` the three-player one on a hexagon
+  (`arena.js` draws the stadium turning around it),
   and `tennis-ai.js` the computer player.
 - `server.mjs`: local static server.
 - `build.mjs`: gathers the site into `_site`. GitHub Actions publishes it on every push to main.

@@ -4,6 +4,7 @@
 //  - stepMatch(match, [input0, input1], dt) is the only thing that changes a match.
 //  - An input is { x, y, vx, vy }: that player's paddle, as seen from their own end.
 //  - viewFrom(match, side) is all a player gets to see, also from their own end.
+//  - sizes gives each player's paddle radius, so a bigger paddle can make a match easier.
 //  - A match is plain JSON, and chance comes from its own seed, so the same start and
 //    inputs always give the same match. It can be sent, saved, replayed or re-run.
 import { BALL_R, GRAVITY, PADDLE_R, REACH, HIT_DEPTH, clamp, fly, heightAfter } from './tennis-physics.js';
@@ -15,11 +16,11 @@ const SLOWEST = 2, FASTEST = 1.2;  // seconds for the ball to cross the court
 const QUICKEN = 0.975;                // each hit in a rally shortens the crossing
 const SERVE_WAIT = 1.5;
 
-export function createMatch({ target = 7, seed = 1 } = {}) {
+export function createMatch({ target = 7, seed = 1, sizes = [PADDLE_R, PADDLE_R] } = {}) {
   return {
     phase: 'serve',                   // serve | rally | over
     wait: SERVE_WAIT, server: 0, score: [0, 0], target, winner: null,
-    hits: 0, ball: null, seed,
+    hits: 0, ball: null, seed, sizes: [...sizes],
     paddles: [0, 1].map(() => ({ x: 0, y: 1.2, vx: 0, vy: 0 })),   // each from its own end
   };
 }
@@ -74,8 +75,9 @@ function strike(match, side) {
   const ball = turn(match.ball, side), paddle = match.paddles[side];
   const swing = Math.hypot(paddle.vx, paddle.vy);
   const T = Math.max(FASTEST, SLOWEST * QUICKEN ** match.hits / (1 + Math.min(swing * 0.05, 0.35)));
-  const x = clamp(ball.x * 0.3 + paddle.vx * 0.25 + (ball.x - paddle.x) * 4, -1.85, 1.85);
-  const y = clamp(1.2 + paddle.vy * 0.1 + (ball.y - paddle.y), 0.7, 1.9);
+  const scale = PADDLE_R / match.sizes[side];          // the same part of any paddle steers the same
+  const x = clamp(ball.x * 0.3 + paddle.vx * 0.25 + (ball.x - paddle.x) * scale * 4, -1.85, 1.85);
+  const y = clamp(1.2 + paddle.vy * 0.1 + (ball.y - paddle.y) * scale, 0.7, 1.9);
   shoot(ball, x, y, T);
   match.ball = turn(ball, side);
   match.hits++;
@@ -109,7 +111,7 @@ export function stepMatch(match, inputs, dt = TICK) {
   if (fly(match.ball, dt)) events.push({ type: 'floor' });
   const side = match.ball.vz < 0 ? 0 : 1;             // whoever it is heading for
   const ball = turn(match.ball, side), paddle = match.paddles[side];
-  if (Math.abs(ball.z) < HIT_DEPTH && Math.hypot(ball.x - paddle.x, ball.y - paddle.y) < PADDLE_R + BALL_R) {
+  if (Math.abs(ball.z) < HIT_DEPTH && Math.hypot(ball.x - paddle.x, ball.y - paddle.y) < match.sizes[side] + BALL_R) {
     strike(match, side);
     events.push({ type: 'hit', side });
   } else if (ball.z < -1.5) {

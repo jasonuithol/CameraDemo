@@ -3,19 +3,15 @@
 import { arrival } from './tennis-match.js';
 import { REACH, clamp } from './tennis-physics.js';
 
-export const LEVELS = {
-  // speed: metres per second; delay: seconds to react; error: typical misjudgement in metres; aim: 0..1, how much it
-  // tries to hit away from the opponent; turn: seconds to adjust when three-player tennis
-  // changes direction
-  easy:   { speed: 2.2, delay: 0.40, error: 0.31, aim: 0.1, turn: 0.9 },
-  normal: { speed: 3.2, delay: 0.28, error: 0.21, aim: 0.5, turn: 0.65 },
-  hard:   { speed: 4.6, delay: 0.18, error: 0.15, aim: 0.9, turn: 0.5 },
-};
+// It always plays this well; difficulty is the size of the person's paddle instead.
+// speed: metres per second; delay: seconds to react; error: typical misjudgement in metres;
+// aim: 0..1, how much it tries to hit away from the opponent; turn: seconds to adjust when
+// three-player tennis changes direction.
+export const SKILL = { speed: 4.6, delay: 0.18, error: 0.15, aim: 0.9, turn: 0.5 };
 
 const wobble = () => (Math.random() + Math.random() + Math.random() - 1.5) * 2;   // roughly normal, spread 1
 
-export function createAI(level) {
-  const { speed, delay, error, aim, turn } = LEVELS[level];
+export function createAI({ speed, delay, error, aim, turn } = SKILL) {
   const paddle = { x: 0, y: 1.2, vx: 0, vy: 0 };
   let shot = null;                    // the plan for the ball now on its way: { hits, wait, dx, dy }
 

@@ -33,11 +33,11 @@ export function toView(ball, side) {
 }
 const toCourt = (x, z, side) => spin(x, z - MIDDLE, angle(side));
 
-export function createMatch({ target = 5, seed = 1 } = {}) {
+export function createMatch({ target = 5, seed = 1, sizes = [PADDLE_R, PADDLE_R, PADDLE_R] } = {}) {
   return {
     phase: 'serve',                               // serve | rally | over
     wait: SERVE_WAIT, server: 0, score: [0, 0, 0], target, winner: null,
-    hits: 0, ball: null, to: null, last: null, seed,   // to: who the ball is for; last: who hit it
+    hits: 0, ball: null, to: null, last: null, seed, sizes: [...sizes],   // to: who the ball is for; last: who hit it
     clockwise: true, steady: 0, warning: 0, sinceBell: GRACE,
     paddles: [0, 1, 2].map(() => ({ x: 0, y: 1.2, vx: 0, vy: 0, aim: 'left' })),
   };
@@ -118,7 +118,7 @@ export function stepMatch(match, inputs, dt = TICK) {
 
   if (fly(match.ball, dt)) events.push({ type: 'floor' });
   const side = match.to, ball = toView(match.ball, side), paddle = match.paddles[side];
-  if (Math.abs(ball.z) < HIT_DEPTH && Math.hypot(ball.x - paddle.x, ball.y - paddle.y) < PADDLE_R + BALL_R) {
+  if (Math.abs(ball.z) < HIT_DEPTH && Math.hypot(ball.x - paddle.x, ball.y - paddle.y) < match.sizes[side] + BALL_R) {
     if ((paddle.aim === 'left') !== match.clockwise && match.sinceBell >= GRACE) {
       events.push({ type: 'wrong', side });
       award(match, match.last, events);
@@ -126,8 +126,9 @@ export function stepMatch(match, inputs, dt = TICK) {
     }
     const swing = Math.hypot(paddle.vx, paddle.vy);
     const T = Math.max(FASTEST, SLOWEST * QUICKEN ** match.hits / (1 + Math.min(swing * 0.05, 0.35)));
-    const steer = clamp(paddle.vx * 0.25 + (ball.x - paddle.x) * 4, -1.85, 1.85);
-    const y = clamp(1.2 + paddle.vy * 0.1 + (ball.y - paddle.y), 0.7, 1.9);
+    const scale = PADDLE_R / match.sizes[side];      // the same part of any paddle steers the same
+    const steer = clamp(paddle.vx * 0.25 + (ball.x - paddle.x) * scale * 4, -1.85, 1.85);
+    const y = clamp(1.2 + paddle.vy * 0.1 + (ball.y - paddle.y) * scale, 0.7, 1.9);
     // Your right is the receiver's left, as they face you.
     shoot(match, side, paddle.aim === 'left' ? leftOf(side) : rightOf(side), -steer, y, T);
     match.hits++;

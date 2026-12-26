@@ -145,7 +145,8 @@ export function createUI({ ctx, video, beep, view, onZoom = () => {}, onClose = 
       if (h.held >= 1) { h.held = 0; h.armed = !!b.repeat; fired ??= b; }
 
       ctx.globalAlpha = b.off ? 0.35 : 1;
-      circle(b.x, b.y, b.r, '#134e4a99');
+      circle(b.x, b.y, b.r, b.icon ? '#134e4ae6' : '#134e4a99');
+      if (b.icon) { ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke(); }   // stands out during play
       ctx.beginPath(); ctx.arc(b.x, b.y, b.r, -Math.PI / 2, -Math.PI / 2 + h.held * Math.PI * 2);
       ctx.strokeStyle = '#5eead4'; ctx.lineWidth = S * 0.014; ctx.stroke();
       if (b.caption) text(b.caption, b.x, b.y - b.r - S * 0.045, S * 0.04, '#c7d0ee');
@@ -192,7 +193,7 @@ export function createUI({ ctx, video, beep, view, onZoom = () => {}, onClose = 
   }
 
   function drawPage() {
-    const { W, H, S } = view();
+    const { W, H, S, mouse } = view();
     if (page === 'calibrating') {
       ctx.fillStyle = '#0b102080'; ctx.fillRect(0, 0, W, H);
       const clearing = calibration < CLEAR_SECONDS;
@@ -203,6 +204,7 @@ export function createUI({ ctx, video, beep, view, onZoom = () => {}, onClose = 
       ctx.fillStyle = '#0b1020b0'; ctx.fillRect(0, 0, W, H);
       drawIgnored();
       text('Settings', W / 2, H * 0.075, S * 0.08);
+      if (mouse) text('These need the camera. Reload the page to play with it.', W / 2, H * 0.88, S * 0.04, '#fbbf24');
     }
   }
 
@@ -252,6 +254,6 @@ export function createUI({ ctx, video, beep, view, onZoom = () => {}, onClose = 
 
   return {
     get page() { return page; },
-    open, run, key, text, circle, drawCamera, drawHand, drawPage, cog, pageButtons, runButtons, click,
+    open, close, run, key, text, circle, drawCamera, drawHand, drawPage, cog, pageButtons, runButtons, click,
   };
 }

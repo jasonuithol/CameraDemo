@@ -4,11 +4,18 @@ import { BALL_R, PADDLE_R, REACH, WALL_Z, serve, step } from './tennis-physics.j
 import * as duel from './tennis-match.js';
 import * as trio from './tennis-trio.js';
 import { createAI } from './tennis-ai.js';
+import { createArena } from './arena.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('canvas'), ctx = canvas.getContext('2d'), video = $('video');
 
-const EYE = { y: 1.6, z: -3.2 };           // where the court is seen from
+// Where the court is seen from; tilt is how far it looks down, in radians. The view is low in menus
+// and settings, where the paddle has to reach the whole screen, and rises during play to show the
+// ball's flight.
+const LOW = { y: 1.6, z: -3.2, tilt: 0 }, HIGH = { y: 3.6, z: -4.2, tilt: 0.32 };
+const RISE_SECONDS = 0.8;
+// Difficulty is the radius of your paddle. The computer always plays its best, with a hard-sized one.
+const SIZES = { easy: PADDLE_R * 2, normal: PADDLE_R * 1.5, hard: PADDLE_R };
 const COURT = { x: 3.2, wall: 4 };         // half width, and wall height
 // Steadying: a slow hand is smoothed a lot, which hides tremble; a fast one hardly at all, so
 // swings don't lag. Frequencies are in Hz: lower is steadier, and SWING adds some per m/s of speed.
@@ -19,9 +26,13 @@ const GUESS_HEIGHT = 0.1;                  // share of a guessed arm's height to
 const GLIDE = 0.02;                        // seconds to glide to each new position, as the screen is faster than the camera
 const HAND_AREA = { left: 0.15, right: 0.85, top: 0.12, bottom: 0.8 };  // part of the drawing area that covers the full reach
 const HOLD_SECONDS = 1, LOST_SECONDS = 0.7, STEP = 1 / 240;
+const ARENA_TURN = 90;                     // seconds for the three-player arena to go round once
 const RESUME_SECONDS = 3;                  // countdown when settings close during play
 
 let W, H, F;                               // size of the drawing area and focal length, in pixels
+let eye = LOW, rise = 0;                   // the view now, and how far it is from LOW (0) to HIGH (1)
+let size = PADDLE_R, shown = PADDLE_R;     // your paddle in this game, and as drawn: it grows as play starts
+let mouseAt = null;                        // last mouse position in the window
 let left = 0, top = 0, picture;            // the drawing area's corner in the window; the camera picture within it
 let state = 'intro';                       // intro | menu | serving | playing | over
 let mode = 'wall';                         // wall | easy | normal | hard | trio-easy | trio-normal | trio-hard
@@ -33,6 +44,8 @@ let paddle = { x: 0, y: 1.3, vx: 0, vy: 0, angle: 0, aim: 'left' };
 const goal = { x: 0, y: 1.3, sx: 0, sy: 0, rawX: 0, rawY: 1.3, time: 0 };   // where the hand wants the paddle
 let raised = 0;                            // camera frames the other hand has been clearly higher
 let resumeIn = 0;
+const drawArena = createArena();
+let arenaAngle = 0;
 let slot = null;                           // which of the tracker's hands is playing
 let hand = null;                           // last seen playing hand, in 0..1 of the picture
 let ball = null, hits = 0, best = 0, held = {}, armed = true, wait = 0, spot = null;
@@ -50,8 +63,10 @@ function layout() {
   const rect = videoRect(video, innerWidth, innerHeight), area = visiblePart(rect, innerWidth, innerHeight);
   left = area.x; top = area.y; W = area.w; H = area.h;
   picture = { ...rect, x: rect.x - left, y: rect.y - top };
-  F = Math.min(H * 0.94, W / 2 * -EYE.z / (REACH.x + PADDLE_R + 0.1));
+  F = focal(eye, shown);
 }
+// Zoomed so the paddle's full reach fits across.
+const focal = (from, radius = PADDLE_R) => Math.min(H * 0.94, W / 2 * -from.z / (REACH.x + radius + 0.1));
 addEventListener('resize', resize);
 resize();
 
@@ -65,14 +80,43 @@ const { text } = ui;
 
 // The cog sits where the paddle can always get to: above its furthest top right position.
 function cogPlace() {
-  const r = Math.min(W, H) * 0.07, furthest = project(REACH.x, REACH.high, 0);
+  const r = Math.min(W, H) * 0.07, furthest = pointerAt(REACH.x, REACH.high);
   return { x: furthest.x, y: Math.max(r + 12, furthest.y - r), r, reach: furthest };
 }
 
-const project = (x, y, z) => {
-  const k = F / (z - EYE.z);
-  return { x: W / 2 + x * k, y: H / 2 - (y - EYE.y) * k, k };
-};
+function project(x, y, z, from = eye, f = F) {
+  const up = y - from.y, away = z - from.z, cos = Math.cos(from.tilt), sin = Math.sin(from.tilt);
+  const k = f / (away * cos - up * sin);
+  return { x: W / 2 + x * k, y: H / 2 - (up * cos + away * sin) * k, k };
+}
+// Buttons are pressed by where the paddle is in the low view, so they can be reached during play too.
+const pointerAt = (x, y) => project(x, y, 0, LOW, focal(LOW));
+
+// What the player is pointing at: the mouse itself, or the paddle as the low view has it.
+const pointer = () => mouseAt && inPlay() ? { x: mouseAt.x - left, y: mouseAt.y - top } : pointerAt(paddle.x, paddle.y);
+
+// Where the paddle is drawn. The high view would keep it far below the cog, so on nearing that
+// corner it flies up to the pointer. No shot arrives that high, so it never leaves the ball.
+function paddleSpot() {
+  const p = project(paddle.x, paddle.y, 0), to = pointer(), cog = cogPlace();
+  const near = clamp((3 - Math.hypot(to.x - cog.x, to.y - cog.y) / cog.r) / 2, 0, 1), part = near * near * (3 - 2 * near);
+  return { x: p.x + (to.x - p.x) * part, y: p.y + (to.y - p.y) * part, k: p.k };
+}
+
+function moveEye(dt) {
+  const before = rise;
+  rise = clamp(rise + (inPlay() && !ui.page ? dt : -dt) / RISE_SECONDS, 0, 1);
+  const part = rise * rise * (3 - 2 * rise);
+  shown = PADDLE_R + (size - PADDLE_R) * part;
+  if (rise === before) return;
+  const mix = key => LOW[key] + (HIGH[key] - LOW[key]) * part;
+  eye = { y: mix('y'), z: mix('z'), tilt: mix('tilt') };
+  F = focal(eye, shown);
+  if (mouseAt) {                           // keep the paddle under a resting mouse
+    const at = underMouse();
+    Object.assign(goal, at); Object.assign(paddle, at);
+  }
+}
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 // ---------- input ----------
@@ -148,12 +192,30 @@ function thumbSide(joints) {
   return Math.abs(across) < 0.25 ? null : across > 0 ? 'right' : 'left';
 }
 
-addEventListener('pointerdown', () => { if (mouse && inPlay()) paddle.aim = paddle.aim === 'left' ? 'right' : 'left'; });
+// Clicking with any mouse button changes the aim, unless it's on one of the game's buttons.
+// mousedown, as pointerdown misses a second button pressed while the first is still down.
+addEventListener('mousedown', e => {
+  if (!mouse || !inPlay() || ui.page) return;
+  if (uiButtons().some(b => Math.hypot(e.clientX - left - b.x, e.clientY - top - b.y) < b.r)) return;
+  paddle.aim = paddle.aim === 'left' ? 'right' : 'left';
+});
+// A right click is just a click in three-player tennis: no browser menu to interrupt play.
+addEventListener('contextmenu', e => { if (inPlay() && mode.startsWith('trio-')) e.preventDefault(); });
 addEventListener('pointermove', e => {
   if (!mouse) return;
-  const k = F / -EYE.z;
-  movePaddle((e.clientX - left - W / 2) / k, EYE.y - (e.clientY - top - H / 2) / k, performance.now(), false);
+  mouseAt = { x: e.clientX, y: e.clientY };
+  const at = underMouse();
+  movePaddle(at.x, at.y, performance.now(), false);
 });
+// The spot in the paddle's plane that the mouse points at.
+function underMouse() {
+  const across = (mouseAt.x - left - W / 2) / F, up = (H / 2 - (mouseAt.y - top)) / F;
+  const cos = Math.cos(eye.tilt), sin = Math.sin(eye.tilt), away = -eye.z / (cos + up * sin);
+  return {
+    x: clamp(across * away, -REACH.x, REACH.x),
+    y: clamp(eye.y + (up * cos - sin) * away, REACH.low, REACH.high),
+  };
+}
 
 // ---------- rules ----------
 const inPlay = () => state === 'playing' || state === 'serving';
@@ -161,11 +223,12 @@ const inPlay = () => state === 'playing' || state === 'serving';
 function start(chosen = mode) {
   mode = chosen;
   held = {}; resumeIn = 0; ball = null; spot = null; banner = null; hits = 0;
+  size = SIZES[mode.replace('trio-', '')] ?? PADDLE_R;    // practice has no levels
   if (mode === 'wall') { state = 'serving'; wait = 1; return; }
   const three = mode.startsWith('trio-');
   rules = three ? trio : duel;
-  match = rules.createMatch({ seed: Date.now() | 0 });
-  opponents = Array.from({ length: three ? 2 : 1 }, () => createAI(mode.replace('trio-', '')));
+  opponents = Array.from({ length: three ? 2 : 1 }, () => createAI());
+  match = rules.createMatch({ seed: Date.now() | 0, sizes: [size, ...opponents.map(() => PADDLE_R)] });
   unused = 0;
   state = 'playing';
 }
@@ -270,6 +333,8 @@ const around = (radius, a) => [radius * Math.cos(a), 0, trio.MIDDLE + radius * M
 const PLACES = { left: { side: 1, color: '#3b82f6e0', body: '#8b9bd6' }, right: { side: 2, color: '#f59e0be0', body: '#d6b98b' } };
 
 function drawHexagon() {
+  const showsVideo = tracker && settings.video === 'on';
+  drawArena(ctx, { W, H, F, eye, middle: trio.MIDDLE }, arenaAngle, showsVideo ? 0.6 : 1);
   const ring = radius => [0, 1, 2, 3, 4, 5].map(i => around(radius, i * TURN));
   shape(ring(trio.CORNER * 1.25), surface('#173f33'));
   shape(ring(trio.CORNER), surface('#1f5f4a'));
@@ -337,7 +402,7 @@ function drawTrio(view, now) {
 
 // An arrow on the thumb side of the paddle: where a hit would go. Red if that's the wrong way.
 function drawAim(view) {
-  const p = project(paddle.x, paddle.y, 0), r = PADDLE_R * p.k, way = paddle.aim === 'left' ? -1 : 1;
+  const p = paddleSpot(), r = shown * p.k, way = paddle.aim === 'left' ? -1 : 1;
   ctx.beginPath();
   ctx.moveTo(p.x + way * r * 1.75, p.y);
   ctx.lineTo(p.x + way * r * 1.2, p.y - r * 0.4); ctx.lineTo(p.x + way * r * 1.2, p.y + r * 0.4);
@@ -374,13 +439,14 @@ function drawPlayer(x, y, z, color, bodyColor) {
 function drawBall() {
   if (!ball) return;
   const p = project(ball.x, ball.y, ball.z);
-  if (p.k <= 0 || ball.z < EYE.z + 0.5) return;
+  if (p.k <= 0 || ball.z < eye.z + 0.5) return;
   ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(BALL_R * p.k, H * 0.007), 0, Math.PI * 2);
   ctx.fillStyle = '#d9f24b'; ctx.fill();
+  ctx.lineWidth = 1.5; ctx.strokeStyle = '#0b1020'; ctx.stroke();   // stands out against the crowd
 }
 
-function drawRacket(p, angle, color) {
-  const r = PADDLE_R * p.k;
+function drawRacket(p, angle, color, radius = PADDLE_R) {
+  const r = radius * p.k;
   ctx.save();
   ctx.translate(p.x, p.y); ctx.rotate(angle);
   ctx.fillStyle = '#c98a4b'; ctx.fillRect(-r * 0.14, r * 0.9, r * 0.28, r * 0.8);
@@ -391,7 +457,7 @@ function drawRacket(p, angle, color) {
 }
 
 // See-through, to keep the ball in sight.
-const drawPaddle = () => drawRacket(project(paddle.x, paddle.y, 0), paddle.angle, '#ef444480');
+const drawPaddle = () => drawRacket(paddleSpot(), paddle.angle, '#ef444480', shown);
 
 // ---------- buttons ----------
 // Hold the paddle on a circle to press it.
@@ -408,15 +474,21 @@ function buttons() {
   }));
   return [
     { id: 'wall', label: 'Wall', x: at(0), y: H * 0.32, r, action: () => start('wall') },
+    { id: 'settings-menu', label: 'Settings', x: at(0), y: H * 0.7, r, action: ui.open },
     ...levels('', H * 0.32), ...levels('trio-', H * 0.7),
   ];
 }
 
-const uiButtons = () => ui.page ? ui.pageButtons() : mouse || state === 'intro' ? [] : [ui.cog(ui.open)];
-canvas.addEventListener('pointerdown', e => ui.click(uiButtons(), e.clientX - left, e.clientY - top));
+// Only during a game: leaves it for the main menu.
+const quitButton = () => ({
+  id: 'quit', label: 'Main menu', x: W / 2, y: H * 0.72, r: Math.min(W, H) * 0.1,
+  action: () => { showMenu(); ui.close(); },         // in this order, so nothing counts down to resume
+});
+const uiButtons = () => ui.page ? ui.pageButtons(undefined, inPlay() ? [quitButton()] : []) : state === 'intro' ? [] : [ui.cog(ui.open)];
+canvas.addEventListener('pointerdown', e => ui.click([...uiButtons(), ...(!ui.page && (state === 'menu' || state === 'over') ? buttons() : [])], e.clientX - left, e.clientY - top));
 
 function drawMenu(dt) {
-  const p = project(paddle.x, paddle.y, 0), size = menuSize(), list = buttons();
+  const p = pointerAt(paddle.x, paddle.y), size = menuSize(), list = buttons();
   const near = list.find(b => Math.hypot(p.x - b.x, p.y - b.y) < b.r);
   if (!near) armed = true;            // a paddle that was already there has to leave first
   for (const b of list) {
@@ -431,8 +503,8 @@ function drawMenu(dt) {
     text(mode === 'wall' ? `Rally: ${hits}` : match.winner === 0 ? 'You win!' : `${nameOf(match.winner)} wins`, W / 2, H * 0.2, size * 0.1);
   } else {
     text('Practise', list[0].x, H * 0.18, size * 0.035, '#c7d0ee');
-    text('Two players, first to 7', list[2].x, H * 0.18, size * 0.035, '#c7d0ee');
-    text('Three players, first to 5', list[5].x, H * 0.56, size * 0.035, '#c7d0ee');
+    text('Two players, first to 7', list[3].x, H * 0.18, size * 0.035, '#c7d0ee');
+    text('Three players, first to 5', list[6].x, H * 0.56, size * 0.035, '#c7d0ee');
   }
   text(mouse ? 'Hold the paddle on a circle' : 'Raise your playing hand and hold the paddle on a circle', W / 2, H * (state === 'over' ? 0.7 : 0.88), size * 0.035);
   if (near && held[near.id ?? near.label] >= 1) { held = {}; near.action(); }
@@ -445,10 +517,15 @@ function loop(now) {
   glidePaddle(dt);
   if (now - goal.time > 100) paddle.vx = paddle.vy = 0;
   layout();
+  moveEye(dt);
   ui.run(dt);
   const lost = tracker && now - lastSeen > LOST_SECONDS * 1000;
   if (inPlay() && !lost && !ui.page) {
-    if (resumeIn > 0) resumeIn -= dt; else advance(dt);
+    if (resumeIn > 0) resumeIn -= dt;
+    else {
+      advance(dt);
+      arenaAngle = (arenaAngle + dt * Math.PI * 2 / ARENA_TURN) % (Math.PI * 2);
+    }
   }
   const view = mode !== 'wall' && state !== 'menu' && match ? rules.viewFrom(match, 0) : null;
   if (view) ball = view.ball;
@@ -465,7 +542,7 @@ function loop(now) {
   }
   if (state !== 'intro') {
     if (ball && ball.z > -1.2) shadow(ball.x, ball.z, BALL_R * 1.3);
-    shadow(paddle.x, 0, PADDLE_R * 0.8);
+    shadow(paddle.x, 0, shown);
     const inFront = ball && ball.z < 0;                     // nearer than the paddle
     if (!view) { if (!inFront) drawBall(); }
     else if (rules === trio) drawTrio(view, now);
@@ -485,7 +562,7 @@ function loop(now) {
       const way = view.clockwise ? 'left' : 'right';
       text(view.warning > 0 ? 'About to switch!' : `Hit to the ${way}`, W / 2, H * 0.17, H * 0.045, view.warning > 0 ? '#fbbf24' : '#5eead4');
     }
-    ui.runButtons(uiButtons(), [project(paddle.x, paddle.y, 0)], dt);
+    ui.runButtons(uiButtons(), [pointer()], dt);
     if (ui.page === 'settings') drawPaddle();
     if (lost && ui.page !== 'calibrating') text(inPlay() && !ui.page ? "Paused: can't see your hand" : "Can't see your hand yet", W / 2, H * (ui.page ? 0.94 : 0.88), H * 0.05, '#fbbf24');
   }
